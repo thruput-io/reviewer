@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
     python3-venv \
     sudo \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g npm@12 \
@@ -60,8 +61,13 @@ WORKDIR ${WORKSPACE_DIR}
 
 USER agyuser
 
-# Install pr-review skill via agentplugins and ensure agy discovery paths are linked
+# Install pr-review skill via agentplugins, pre-build its review-tool CLI, and ensure agy discovery paths are linked
 RUN npx --yes @agentplugins/cli add thruput-io/agents \
+    && for dir in ${AGY_HOME}/.agents/skills/pr-review ${AGY_HOME}/.agents/plugins/thruput/skills/pr-review; do \
+         if [ -f "$dir/package.json" ] && [ ! -f "$dir/dist/bin/review-tool.mjs" ]; then \
+           (cd "$dir" && npm ci && npm run codegen && npm run build); \
+         fi; \
+       done \
     && cp -ru ${AGY_HOME}/.agents/skills/* ${AGY_HOME}/.gemini/config/skills/ 2>/dev/null || true
 
 ENTRYPOINT ["/usr/local/bin/review-pr"]
