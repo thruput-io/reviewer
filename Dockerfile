@@ -60,8 +60,10 @@ WORKDIR ${WORKSPACE_DIR}
 
 USER agyuser
 
-# Install pr-review skill via agentplugins and ensure agy discovery paths are linked
+# Install pr-review skill via agentplugins, pre-warm npx cache for pr-review scripts, and ensure agy discovery paths are linked
 RUN npx --yes @agentplugins/cli add thruput-io/agents \
+    && npx --yes js-yaml@4.1.0 --version >/dev/null \
+    && npx --yes @sourcemeta/jsonschema@17.0.0 --version >/dev/null \
     && cp -ru ${AGY_HOME}/.agents/skills/* ${AGY_HOME}/.gemini/config/skills/ 2>/dev/null || true
 
 ENTRYPOINT ["/usr/local/bin/review-pr"]
