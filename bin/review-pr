@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -eo pipefail
 
 # ==============================================================================
 # Azure DevOps PR Reviewer
@@ -46,14 +46,19 @@ if [ -d "/etc/antigravity/skills" ]; then
     cp -ru /etc/antigravity/skills/* "${HOME}/.gemini/config/skills/" 2>/dev/null || true
 fi
 
-# Extract PR URL from arguments
+# Extract PR URL and flags from arguments
 PR_URL=""
+OUTPUT_MODE="progress"
 for arg in "$@"; do
-    [[ "$arg" =~ ^https?:// ]] && PR_URL="$arg"
+    case "$arg" in
+        https://*|http://*) PR_URL="$arg" ;;
+        --quiet|-q) OUTPUT_MODE="quiet" ;;
+        --stream-json) OUTPUT_MODE="stream-json" ;;
+    esac
 done
 
 if [ -z "$PR_URL" ]; then
-    echo "Usage: review-pr <PR_URL> [--post-comments]"
+    echo "Usage: review-pr <PR_URL> [--post-comments] [--quiet | --stream-json]"
     echo "Example: review-pr https://dev.azure.com/myorg/myproject/_git/myrepo/pullrequest/1042"
     exit 1
 fi
@@ -130,4 +135,14 @@ else
 fi
 
 # Execute agy with auto-approved permissions for non-interactive review
-exec agy -p "$PROMPT" --dangerously-skip-permissions
+case "$OUTPUT_MODE" in
+    quiet)
+        exec agy -p "$PROMPT" --dangerously-skip-permissions
+        ;;
+    stream-json)
+        exec agy -p "$PROMPT" --dangerously-skip-permissions --output-format stream-json
+        ;;
+    progress)
+        agy -p "$PROMPT" --dangerously-skip-permissions --output-format stream-json | format-review-stream.mjs
+        ;;
+esac
