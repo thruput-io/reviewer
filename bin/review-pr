@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -eo pipefail
 
 # ==============================================================================
 # Azure DevOps PR Reviewer
@@ -46,14 +46,19 @@ if [ -d "/etc/antigravity/skills" ]; then
     cp -ru /etc/antigravity/skills/* "${HOME}/.gemini/config/skills/" 2>/dev/null || true
 fi
 
-# Extract PR URL from arguments
+# Extract PR URL and flags from arguments
 PR_URL=""
+OUTPUT_MODE="progress"
 for arg in "$@"; do
-    [[ "$arg" =~ ^https?:// ]] && PR_URL="$arg"
+    case "$arg" in
+        https://*|http://*) PR_URL="$arg" ;;
+        --quiet|-q) OUTPUT_MODE="quiet" ;;
+        --stream-json) OUTPUT_MODE="stream-json" ;;
+    esac
 done
 
 if [ -z "$PR_URL" ]; then
-    echo "Usage: review-pr <PR_URL> [--post-comments]"
+    echo "Usage: review-pr <PR_URL> [--post-comments] [--quiet | --stream-json]"
     echo "Example: review-pr https://dev.azure.com/myorg/myproject/_git/myrepo/pullrequest/1042"
     exit 1
 fi
@@ -130,4 +135,62 @@ else
 fi
 
 # Execute agy with auto-approved permissions for non-interactive review
-exec agy -p "$PROMPT" --dangerously-skip-permissions
+case "$OUTPUT_MODE" in
+    quiet)
+        exec agy -p "$PROMPT" --dangerously-skip-permissions
+        ;;
+    stream-json)
+        exec agy -p "$PROMPT" --dangerously-skip-permissions --output-format stream-json
+        ;;
+    progress)
+        agy -p "$PROMPT" --dangerously-skip-permissions --output-format stream-json | node -e '
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const ts = () => new Date().toISOString().slice(11, 19);
+const trunc = (s, n = 100) => {
+  const oneLine = String(s ?? "").replace(/\s+/g, " ").trim();
+  return oneLine.length > n ? oneLine.slice(0, n - 1) + "…" : oneLine;
+};
+const log = (msg) => process.stderr.write(`[${ts()}] ${msg}\n`);
+
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let ev;
+  try { ev = JSON.parse(line); } catch { log(line); return; }
+
+  if (ev.event === "init") {
+    log(`Review started (conversation ${(ev.conversation_id || "").slice(0, 8)})`);
+  } else if (ev.event === "step_update" && ev.step_update) {
+    const s = ev.step_update;
+    const p = s.tool_info?.parameters || {};
+    if (s.step_type === "tool" && s.state === "ACTIVE") {
+      if (s.tool_name === "run_command") {
+        log(`▶ Running: ${trunc(p.CommandLine)}`);
+      } else if (s.tool_name === "invoke_subagent") {
+        const model = p.Model || "inherit";
+        const role = p.Role || p.TypeName || "subagent";
+        log(`▶ Spawning subagent: ${role} (model: ${model})`);
+      } else if (s.tool_name === "schedule") {
+        log(`⏱ Scheduled timer: ${p.DurationSeconds ?? "?"}s`);
+      } else if (s.tool_name === "read_file" || s.tool_name === "view_file") {
+        log(`▶ Reading: ${trunc(p.Path || p.AbsolutePath)}`);
+      } else if (s.tool_name === "manage_subagents") {
+        log(`⚙ manage_subagents (${p.Action || ""})`);
+      } else if (s.tool_name) {
+        log(`▶ ${s.tool_name}`);
+      }
+    } else if (s.step_type === "tool" && s.state === "DONE" && typeof s.duration_seconds === "number") {
+      if (s.tool_name === "run_command" || s.duration_seconds >= 2) {
+        log(`✓ ${s.tool_name} done (${s.duration_seconds.toFixed(1)}s)`);
+      }
+    }
+  } else if (ev.event === "result" && ev.result) {
+    const r = ev.result;
+    const dur = typeof r.duration_seconds === "number" ? `${r.duration_seconds.toFixed(1)}s` : "?";
+    log(`✓ Review finished (${dur}, status: ${r.status || "UNKNOWN"})`);
+    if (r.response) process.stdout.write(r.response);
+  }
+});
+'
+        ;;
+esac
