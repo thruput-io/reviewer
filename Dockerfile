@@ -53,8 +53,9 @@ RUN if id node >/dev/null 2>&1; then \
     && chown -R agyuser:agyuser ${AGY_HOME} ${WORKSPACE_DIR}
 
 COPY bin/review-pr /usr/local/bin/review-pr
+COPY bin/format-review-stream.mjs /usr/local/bin/format-review-stream.mjs
 
-RUN chmod +x /usr/local/bin/review-pr
+RUN chmod +x /usr/local/bin/review-pr /usr/local/bin/format-review-stream.mjs
 
 WORKDIR ${WORKSPACE_DIR}
 
